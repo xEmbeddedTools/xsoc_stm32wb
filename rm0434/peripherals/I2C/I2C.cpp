@@ -262,7 +262,7 @@ bool I2C::enable()
             // timing = 0x0'1'0'3'2'03'04; // 1400KHz
             // timing = 0x0'3'0'3'2'03'04; // 960kHz
             // timing = 0x0'7'0'3'2'03'04; // 600kHz
-            timing = 0x0'9'0'3'2'03'04; // 500kHz
+            // timing = 0x0'9'0'3'2'03'04; // 500kHz
             // timing = 0x0'A'0'3'2'03'04; // 460kHz
             break;
         case 8_MHz:
