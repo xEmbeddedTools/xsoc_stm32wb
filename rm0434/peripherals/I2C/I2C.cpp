@@ -238,7 +238,7 @@ bool I2C::enable()
 
     switch (get_clk())
     {
-        case 32_MHz: // t_clk = 0.3125ns 312,5us
+        case 32_MHz:
             // temporary from cube:
             //          'PRESC: 937,5us
             //          ' 'reserved
@@ -251,7 +251,7 @@ bool I2C::enable()
             // timing = 0x0'3'0'3'2'03'04; // 555kHz
             // timing = 0x0'1'0'3'2'03'04; // 888kHz
             break;
-        case 64_MHz: // t_clk = 156,25us
+        case 64_MHz:
             // temporary from cube:
             // TODO make dedicated calculations
             //          'PRESC
