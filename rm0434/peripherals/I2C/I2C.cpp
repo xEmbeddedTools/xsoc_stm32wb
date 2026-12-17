@@ -274,7 +274,7 @@ bool I2C::enable()
             //          '   ' 'SDADEL'
             //          '   ' ' 'SCLH'
             //          '   ' ' '  'SCLL'
-            timing = 0x0'0'0'3'1'03'9;
+            timing = 0x0'0'0'3'1'03'09; // 400kHz from RM
             // timing = 0x0'5'0'1'0'09'1A;
             break;
         default:
@@ -328,6 +328,8 @@ I2C::Polling::transmit(I2C::Address a_adr, Not_null<const void*> a_p_data, std::
         if (true == bit::flag::is(this->p_registers->ISR, I2C_ISR_TCR))
         { // This flag is set by hardware when RELOAD = 1 and NBYTES data have been transferred
             transfer_size = transfer.set_size(a_is_auto_end);
+
+            transfer.transmission_restart();
         }
         else
         {
