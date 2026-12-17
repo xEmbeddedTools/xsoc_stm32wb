@@ -138,10 +138,16 @@ public:
     void configure(std::uint32_t);
     void start_read();
     void start_write();
+    void transmission_restart();
+    bool is_reload() const
+    {
+        return bit::flag::is(this->cr2, I2C_CR2_RELOAD);
+    }
 
 private:
     I2C_TypeDef* p_registers;
     std::size_t remaining_size;
+    std::uint32_t cr2 = 0; // buffer to minimize write access to register
     bool inline is_last_part()
     {
         return 256 > this->remaining_size;
@@ -154,7 +160,7 @@ Transfer_config::Transfer_config(I2C_TypeDef* a_p_registers, std::size_t a_size)
 {
     if (false == this->is_last_part())
     {
-        bit::flag::set(&this->p_registers->CR2, I2C_CR2_RELOAD);
+        bit::flag::set(&this->cr2, I2C_CR2_RELOAD);
     }
 }
 
@@ -162,16 +168,15 @@ Transfer_config::~Transfer_config()
 {
     if (false == bit::flag::is(this->p_registers->CR2, I2C_CR2_AUTOEND))
     {
-        // using re-start - dont need clear stop flag, and CR2 register.
-        while (false == bit::flag::is(this->p_registers->ISR, I2C_ISR_TC)) continue;
-        return;
+        while (false == bit::is_any(this->p_registers->ISR, I2C_ISR_TC | I2C_ISR_STOPF)) continue;
+        if (false == bit::flag::is(this->p_registers->ISR, I2C_ISR_STOPF))
+        {
+            return; // TC: bus is held for repeated start
+        }
     }
-    if (bit::flag::is(this->p_registers->ISR, I2C_ISR_BUSY))
-    {
-        while (false == bit::flag::is(this->p_registers->ISR, I2C_ISR_STOPF)) continue;
-        bit::flag::set(&this->p_registers->ICR, I2C_ICR_STOPCF);
-        this->p_registers->CR2 = 0;
-    }
+    while (false == bit::flag::is(this->p_registers->ISR, I2C_ISR_STOPF)) continue;
+    this->p_registers->ICR = I2C_ICR_STOPCF; // is w1c register, always read as 0
+    this->p_registers->CR2 = 0;
 }
 
 void Transfer_config::configure(std::uint32_t a_adr)
@@ -182,7 +187,7 @@ void Transfer_config::configure(std::uint32_t a_adr)
     // 10 bit witten from bit 0
 
     // Configure slave address
-    bit::flag::set(&this->p_registers->CR2, I2C_CR2_SADD, a_adr << I2C_CR2_SADD_Pos);
+    bit::flag::set(&this->cr2, I2C_CR2_SADD, a_adr << I2C_CR2_SADD_Pos);
 }
 
 std::size_t Transfer_config::set_size(bool a_end)
@@ -190,12 +195,12 @@ std::size_t Transfer_config::set_size(bool a_end)
     // NBYTES = N
     std::size_t transfer_size = this->is_last_part() ? this->remaining_size : 0xFF;
     // check size and need of reload set
-    bit::flag::set(&this->p_registers->CR2, I2C_CR2_NBYTES, transfer_size << I2C_CR2_NBYTES_Pos);
+    bit::flag::set(&this->cr2, I2C_CR2_NBYTES, transfer_size << I2C_CR2_NBYTES_Pos);
     if (this->is_last_part())
     {
-        bit::flag::clear(&this->p_registers->CR2, I2C_CR2_RELOAD);
+        bit::flag::clear(&this->cr2, I2C_CR2_RELOAD);
         // only for last part...
-        bit::flag::set(&this->p_registers->CR2, I2C_CR2_AUTOEND, a_end << I2C_CR2_AUTOEND_Pos);
+        bit::flag::set(&this->cr2, I2C_CR2_AUTOEND, a_end << I2C_CR2_AUTOEND_Pos);
     }
     this->remaining_size -= transfer_size;
 
@@ -204,13 +209,19 @@ std::size_t Transfer_config::set_size(bool a_end)
 
 void Transfer_config::start_read()
 {
-    bit::flag::set(&this->p_registers->CR2, I2C_CR2_RD_WRN);
-    bit::flag::set(&this->p_registers->CR2, I2C_CR2_START);
+    bit::flag::set(&this->cr2, I2C_CR2_RD_WRN);
+    this->p_registers->CR2 = this->cr2 | I2C_CR2_START;
 }
+
 void Transfer_config::start_write()
 {
-    bit::flag::clear(&this->p_registers->CR2, I2C_CR2_RD_WRN);
-    bit::flag::set(&this->p_registers->CR2, I2C_CR2_START);
+    bit::flag::clear(&this->cr2, I2C_CR2_RD_WRN);
+    this->p_registers->CR2 = this->cr2 | I2C_CR2_START;
+}
+
+void Transfer_config::transmission_restart()
+{
+    this->p_registers->CR2 = this->cr2;
 }
 
 I2C::Polling::Polling(I2C_TypeDef* a_p_registers)
@@ -229,7 +240,45 @@ bool I2C::enable()
     {
         case 32_MHz:
             // temporary from cube:
-            timing = 0x2010091A;
+            //          'PRESC: 937,5us
+            //          ' 'reserved
+            //          '   'SCLDEL 625us
+            //          '   ' 'SDADEL' 0
+            //          '   ' ' 'SCLH' 31,25us
+            //          '   ' ' '  'SCLL' 84,375us
+            timing = 0x0'2'0'1'0'09'1A; // 250kHz
+            // alternatives...
+            // timing = 0x0'3'0'3'2'03'04; // 555kHz
+            // timing = 0x0'1'0'3'2'03'04; // 888kHz
+            break;
+        case 64_MHz:
+            // temporary from cube:
+            // TODO make dedicated calculations
+            //          'PRESC
+            //          ' 'reserved
+            //          '   'SCLDEL
+            //          '   ' 'SDADEL'
+            //          '   ' ' 'SCLH'
+            //          '   ' ' '  'SCLL'
+            // timing = 0x0'4'0'1'0'09'1A; // 160kHz
+            timing = 0x0'3'0'1'0'09'1A; // 370kHz
+            // timing = 0x0'2'0'1'0'09'1A; // 250kHz
+            // timing = 0x0'1'0'3'2'03'04; // 1400KHz
+            // timing = 0x0'3'0'3'2'03'04; // 960kHz
+            // timing = 0x0'7'0'3'2'03'04; // 600kHz
+            // timing = 0x0'9'0'3'2'03'04; // 500kHz
+            // timing = 0x0'A'0'3'2'03'04; // 460kHz
+            break;
+        case 8_MHz:
+            // TODO make dedicated calculations
+            //          'PRESC
+            //          ' 'reserved
+            //          '   'SCLDEL
+            //          '   ' 'SDADEL'
+            //          '   ' ' 'SCLH'
+            //          '   ' ' '  'SCLL'
+            timing = 0x0'0'0'3'1'03'09; // 400kHz from RM
+            // timing = 0x0'5'0'1'0'09'1A;
             break;
         default:
             [[maybe_unused]] bool unsuported_clock_frequency = false;
@@ -258,6 +307,7 @@ I2C::Polling::transmit(I2C::Address a_adr, Not_null<const void*> a_p_data, std::
         {
             if (true == bit::flag::is(this->p_registers->ISR, I2C_ISR_NACKF))
             {
+                this->p_registers->ICR = I2C_ICR_NACKCF;
                 return Transfer_result::nack;
             }
             if (true == bit::flag::is(this->p_registers->ISR, I2C_ISR_ARLO))
@@ -273,17 +323,15 @@ I2C::Polling::transmit(I2C::Address a_adr, Not_null<const void*> a_p_data, std::
             this->p_registers->TXDR = *(p_data++);
             ++i;
         }
-        if (true == bit::flag::is(this->p_registers->ISR, I2C_ISR_TC))
-        { // This flag is set by hardware when RELOAD = 0, AUTOEND = 0 and NBYTES data have been transferred
-            return Transfer_result::ok;
-        }
-        if (true == bit::flag::is(this->p_registers->ISR, I2C_ISR_TCR))
-        { // This flag is set by hardware when RELOAD = 1 and NBYTES data have been transferred
-            transfer_size = transfer.set_size(a_is_auto_end);
-        }
-        else
+        if (false == transfer.is_reload())
         {
-            return Transfer_result::ok;
+            return Transfer_result::ok; // destructor waits for TC or STOPF
+        }
+        while (false == bit::is_any(this->p_registers->ISR, I2C_ISR_TCR | I2C_ISR_NACKF | I2C_ISR_ARLO)) continue;
+        if (true == bit::flag::is(this->p_registers->ISR, I2C_ISR_TCR))
+        {
+            transfer_size = transfer.set_size(a_is_auto_end);
+            transfer.transmission_restart();
         }
     }
 }
@@ -305,6 +353,18 @@ I2C::Polling::receive(Address a_adr, Not_null<void*> a_p_data, std::size_t a_siz
         std::size_t i = 0;
         while (i < transfer_size)
         {
+            // Think about it... NACK
+            if (true == bit::flag::is(this->p_registers->ISR, I2C_ISR_NACKF))
+            {
+                this->p_registers->ICR = I2C_ICR_NACKCF;
+                return Transfer_result::nack;
+            }
+            // perhaps is possible
+            if (true == bit::flag::is(this->p_registers->ISR, I2C_ISR_ARLO))
+            {
+                this->p_registers->ICR = I2C_ICR_ARLOCF;
+                return I2C::Transfer_result::arbitration_lost;
+            }
             if (false == bit::flag::is(this->p_registers->ISR, I2C_ISR_RXNE))
             {
                 continue;
@@ -313,18 +373,15 @@ I2C::Polling::receive(Address a_adr, Not_null<void*> a_p_data, std::size_t a_siz
             *(p_data++) = this->p_registers->RXDR;
             ++i;
         }
-        if (true == bit::flag::is(this->p_registers->ISR, I2C_ISR_TC))
-        { // This flag is set by hardware when RELOAD = 0, AUTOEND = 0 and NBYTES data have been transferred
-            return Transfer_result::ok;
-            // next start will be repeated start so we need new chunk of data, from another call
-        }
-        if (true == bit::flag::is(this->p_registers->ISR, I2C_ISR_TCR))
-        { // This flag is set by hardware when RELOAD = 1 and NBYTES data have been transferred
-            transfer_size = transfer.set_size(a_is_auto_end);
-        }
-        else
+        if (false == transfer.is_reload())
         {
-            return Transfer_result::ok;
+            return Transfer_result::ok; // destructor waits for TC or STOPF
+        }
+        while (false == bit::is_any(this->p_registers->ISR, I2C_ISR_TCR | I2C_ISR_NACKF | I2C_ISR_ARLO)) continue;
+        if (true == bit::flag::is(this->p_registers->ISR, I2C_ISR_TCR))
+        {
+            transfer_size = transfer.set_size(a_is_auto_end);
+            transfer.transmission_restart();
         }
     }
 
