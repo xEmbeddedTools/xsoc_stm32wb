@@ -139,6 +139,10 @@ public:
     void start_read();
     void start_write();
     void transmission_restart();
+    bool is_reload() const
+    {
+        return bit::flag::is(this->cr2, I2C_CR2_RELOAD);
+    }
 
 private:
     I2C_TypeDef* p_registers;
@@ -319,20 +323,15 @@ I2C::Polling::transmit(I2C::Address a_adr, Not_null<const void*> a_p_data, std::
             this->p_registers->TXDR = *(p_data++);
             ++i;
         }
-        if (true == bit::flag::is(this->p_registers->ISR, I2C_ISR_TC))
-        { // This flag is set by hardware when RELOAD = 0, AUTOEND = 0 and NBYTES data have been transferred
-            this->p_registers->ICR = I2C_ICR_NACKCF;
-            return Transfer_result::ok;
-        }
-        if (true == bit::flag::is(this->p_registers->ISR, I2C_ISR_TCR))
-        { // This flag is set by hardware when RELOAD = 1 and NBYTES data have been transferred
-            transfer_size = transfer.set_size(a_is_auto_end);
-
-            transfer.transmission_restart();
-        }
-        else
+        if (false == transfer.is_reload())
         {
-            return Transfer_result::ok;
+            return Transfer_result::ok; // destructor waits for TC or STOPF
+        }
+        while (false == bit::is_any(this->p_registers->ISR, I2C_ISR_TCR | I2C_ISR_NACKF | I2C_ISR_ARLO)) continue;
+        if (true == bit::flag::is(this->p_registers->ISR, I2C_ISR_TCR))
+        {
+            transfer_size = transfer.set_size(a_is_auto_end);
+            transfer.transmission_restart();
         }
     }
 }
@@ -374,20 +373,15 @@ I2C::Polling::receive(Address a_adr, Not_null<void*> a_p_data, std::size_t a_siz
             *(p_data++) = this->p_registers->RXDR;
             ++i;
         }
-        if (true == bit::flag::is(this->p_registers->ISR, I2C_ISR_TC))
-        { // This flag is set by hardware when RELOAD = 0, AUTOEND = 0 and NBYTES data have been transferred
-            return Transfer_result::ok;
-            // next start will be repeated start so we need new chunk of data, from another call
-        }
-        if (true == bit::flag::is(this->p_registers->ISR, I2C_ISR_TCR))
-        { // This flag is set by hardware when RELOAD = 1 and NBYTES data have been transferred
-            transfer_size = transfer.set_size(a_is_auto_end);
-
-            transfer.transmission_restart();
-        }
-        else
+        if (false == transfer.is_reload())
         {
-            return Transfer_result::ok;
+            return Transfer_result::ok; // destructor waits for TC or STOPF
+        }
+        while (false == bit::is_any(this->p_registers->ISR, I2C_ISR_TCR | I2C_ISR_NACKF | I2C_ISR_ARLO)) continue;
+        if (true == bit::flag::is(this->p_registers->ISR, I2C_ISR_TCR))
+        {
+            transfer_size = transfer.set_size(a_is_auto_end);
+            transfer.transmission_restart();
         }
     }
 
