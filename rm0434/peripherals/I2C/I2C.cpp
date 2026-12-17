@@ -138,15 +138,12 @@ public:
     void configure(std::uint32_t);
     void start_read();
     void start_write();
+    void transmission_restart();
 
 private:
     I2C_TypeDef* p_registers;
     std::size_t remaining_size;
     std::uint32_t cr2 = 0; // buffer to minimize write access to register
-    void Transfer_config::transmission_restart()
-    {
-        this->p_registers->CR2 = this->cr2;
-    }
     bool inline is_last_part()
     {
         return 256 > this->remaining_size;
@@ -217,7 +214,11 @@ void Transfer_config::start_write()
 {
     bit::flag::clear(&this->cr2, I2C_CR2_RD_WRN);
     this->p_registers->CR2 = this->cr2 | I2C_CR2_START;
+}
 
+void Transfer_config::transmission_restart()
+{
+    this->p_registers->CR2 = this->cr2;
 }
 
 I2C::Polling::Polling(I2C_TypeDef* a_p_registers)
