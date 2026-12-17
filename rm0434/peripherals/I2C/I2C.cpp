@@ -164,16 +164,15 @@ Transfer_config::~Transfer_config()
 {
     if (false == bit::flag::is(this->p_registers->CR2, I2C_CR2_AUTOEND))
     {
-        // using re-start - dont need clear stop flag, and CR2 register.
-        while (false == bit::is_any(this->p_registers->ISR, I2C_ISR_TC|I2C_ISR_STOPF)) continue;
-        // bit::flag::set(&this->p_registers->ICR, I2C_ICR_NACKCF);
-        return;
+        while (false == bit::is_any(this->p_registers->ISR, I2C_ISR_TC | I2C_ISR_STOPF)) continue;
+        if (false == bit::flag::is(this->p_registers->ISR, I2C_ISR_STOPF))
+        {
+            return; // TC: bus is held for repeated start
+        }
     }
-    {
-        while (false == bit::flag::is(this->p_registers->ISR, I2C_ISR_STOPF)) continue;
-        bit::flag::set(&this->p_registers->ICR, I2C_ICR_STOPCF);
-        this->p_registers->CR2 = 0;
-    }
+    while (false == bit::flag::is(this->p_registers->ISR, I2C_ISR_STOPF)) continue;
+    this->p_registers->ICR = I2C_ICR_STOPCF; // is w1c register, always read as 0
+    this->p_registers->CR2 = 0;
 }
 
 void Transfer_config::configure(std::uint32_t a_adr)
