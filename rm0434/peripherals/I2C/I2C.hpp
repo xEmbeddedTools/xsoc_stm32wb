@@ -96,6 +96,7 @@ public:
     {
     }
     bool enable();
+    void disable();
 
     template<std::size_t t_data_size>
     Transfer_result transmit(const Header& a_adr, const std::array<std::uint8_t, t_data_size>& a_data)

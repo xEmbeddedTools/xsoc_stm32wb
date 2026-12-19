@@ -242,6 +242,11 @@ bool I2C::enable()
     return true;
 }
 
+void I2C::disable()
+{
+    bit::flag::clear(&this->p_registers->CR1, I2C_CR1_PE);
+}
+
 I2C::Transfer_result
 I2C::Polling::transmit(I2C::Address a_adr, Not_null<const void*> a_p_data, std::size_t a_size, bool a_is_auto_end)
 {
